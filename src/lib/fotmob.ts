@@ -49,11 +49,15 @@ async function fetchNextData(url: string): Promise<any | null> {
   }
   if (!res.ok) return null;
   const text = await res.text();
-  const startTag = '<script id="__NEXT_DATA__" type="application/json">';
-  const start = text.indexOf(startTag);
-  if (start === -1) return null;
+  // 2026-11-25부터 FotMob이 <script id="__NEXT_DATA__" type="application/json" crossorigin="anonymous">
+  // 처럼 속성을 덧붙여, 태그 문자열을 정확히 찾던 기존 방식이 늘 -1을 돌려줬다.
+  // 그날부터 이 크론(경기 결과·예정 수집)과 시트 Export가 동시에 빈 결과를 받았다. 속성은 정규식으로 흡수한다.
+  const startTag = /<script id="__NEXT_DATA__"[^>]*>/.exec(text);
+  if (!startTag) return null;
+  const start = startTag.index + startTag[0].length;
   const end = text.indexOf("</script>", start);
-  const jsonStr = text.slice(start + startTag.length, end).trim();
+  if (end === -1) return null;
+  const jsonStr = text.slice(start, end).trim();
   return JSON.parse(jsonStr);
 }
 

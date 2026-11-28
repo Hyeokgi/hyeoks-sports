@@ -32,14 +32,15 @@ async function fetchNextData(url: string): Promise<any | null> {
     return null;
   }
   const text = await res.text();
-  const startTag = '<script id="__NEXT_DATA__" type="application/json">';
-  const start = text.indexOf(startTag);
-  if (start === -1) {
+  // 2026-11-25 FotMob 태그에 crossorigin 속성이 붙어 정확 문자열 탐색이 실패했다(export_player_db.py와 같은 원인).
+  const startTag = /<script id="__NEXT_DATA__"[^>]*>/.exec(text);
+  if (!startTag) {
     console.warn("  ! __NEXT_DATA__ 없음");
     return null;
   }
+  const start = startTag.index + startTag[0].length;
   const end = text.indexOf("</script>", start);
-  return JSON.parse(text.slice(start + startTag.length, end).trim());
+  return JSON.parse(text.slice(start, end).trim());
 }
 
 // 팀 id/이름이 어디에 들어 있든(fixtures의 home/away, 순위표 등) 재귀로 긁는다.

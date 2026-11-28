@@ -13,6 +13,7 @@ FotMob에서 리그별 "지난 시즌 최종 성적"을 스크래핑해 두 시�
 - 선수 통계는 D1이 아니라 구글시트에만 적재한다(앱에 선수 스키마가 없고, 이 데이터의 용도가
   스카우팅/열람이라 시트가 적합). 앱 예측 모델은 이 데이터를 쓰지 않는다.
 """
+import re
 import time
 
 import requests
@@ -52,14 +53,26 @@ PLAYER_DB_HEADERS = [
 def _fetch_next_data(url):
     r = requests.get(url, headers=FOTMOB_HEADERS, timeout=15)
     if r.status_code != 200:
+        print(f"  ⚠️ HTTP {r.status_code}: {url}")
         return None
-    start = '<script id="__NEXT_DATA__" type="application/json">'
-    i = r.text.find(start)
-    if i == -1:
+    # 2026-11-25 이후 FotMob이 <script id="__NEXT_DATA__" type="application/json" crossorigin="anonymous">
+    # 처럼 속성을 덧붙여, 태그 문자열을 정확히 찾던 기존 방식이 모든 리그에서 None을 돌려줬다
+    # (시트 Export가 11/25부터 나흘 연속 '❌ 수집된 데이터가 없어' 로 실패). 속성은 정규식으로 흡수한다.
+    m = re.search(r'<script id="__NEXT_DATA__"[^>]*>', r.text)
+    if not m:
+        print(f"  ⚠️ __NEXT_DATA__ 없음: {url}")
         return None
+    i = m.end()
     j = r.text.find("</script>", i)
+    if j == -1:
+        print(f"  ⚠️ __NEXT_DATA__ 닫는 태그 없음: {url}")
+        return None
     import json as _json
-    return _json.loads(r.text[i + len(start):j])
+    try:
+        return _json.loads(r.text[i:j])
+    except ValueError as e:
+        print(f"  ⚠️ __NEXT_DATA__ JSON 파싱 실패: {url} - {e}")
+        return None
 
 
 def _extract_table_rows(page_props):
@@ -131,14 +144,17 @@ def fetch_last_season_baseline(league_id, league_name):
     try:
         data0 = _fetch_next_data(base_url)
         if not data0:
+            print(f"  ⚠️ [{league_name}] 리그 페이지를 읽지 못했습니다: {base_url}")
             return {}, []
         seasons = data0["props"]["pageProps"].get("allAvailableSeasons") or []
         if len(seasons) < 2:
+            print(f"  ⚠️ [{league_name}] 지난 시즌이 없습니다(시즌 {len(seasons)}개): {seasons}")
             return {}, []
         last_season = seasons[1]
 
         data1 = _fetch_next_data(f"{base_url}?season={last_season}")
         if not data1:
+            print(f"  ⚠️ [{league_name}] 지난 시즌({last_season}) 페이지를 읽지 못했습니다.")
             return {}, []
         pp1 = data1["props"]["pageProps"]
         rows = _extract_table_rows(pp1)
