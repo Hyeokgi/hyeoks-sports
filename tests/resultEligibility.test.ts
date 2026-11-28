@@ -48,6 +48,13 @@ describe("결과 UTC 경계", () => {
     expect((await fetchFinishedMatches("47", now)).map((r) => r.id)).toEqual([1]);
     expect((await fetchLeagueFixtures("47", now)).map((r) => r.id)).toEqual([1, 5]);
   });
+  it("FotMob이 __NEXT_DATA__ 태그에 속성을 붙여도 읽는다", async () => {
+    // 2026-11-25 실제 장애: FotMob이 crossorigin 속성을 붙여 태그 정확 일치 탐색이 전부 실패했고,
+    // 그날부터 결과 수집 크론과 시트 Export가 조용히 빈 결과를 받았다.
+    const data = { props: { pageProps: { fixtures: { allMatches: [{ id: 7, home: { name: "A" }, away: { name: "B" }, status: { utcTime: "2026-11-16T10:00:00Z", finished: true, scoreStr: "2 - 1" } }] } } } };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('<script id="__NEXT_DATA__" type="application/json" crossorigin="anonymous">' + JSON.stringify(data) + "</script>")));
+    expect((await fetchFinishedMatches("47", now)).map((r) => r.id)).toEqual([7]);
+  });
   it("SQL 이후에도 저장된 미래 행을 격리하고 조회 한도와 정렬을 유지한다", async () => {
     const queries: string[] = [];
     const bindings: unknown[][] = [];
