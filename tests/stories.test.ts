@@ -1,3 +1,4 @@
+import { SPLIT_RULE_SNAPSHOT, SPLIT_RULE_STORY } from "../src/lib/splitRuleStory";
 import { DRAW_RANK_SNAPSHOT, DRAW_RANK_STORY, summarizeDrawAudit } from "../src/lib/drawRankStory";
 import { describe, expect, beforeEach, afterEach, vi, it } from "vitest";
 import { LALIGA_SNAPSHOT, STORIES, STORY_PATHS, storyCards, renderStoriesIndex, renderStory, publishedStoryPaths, readingStories } from "../src/lib/stories";
@@ -24,16 +25,16 @@ describe("고정 편집 기사와 집계 자료", () => {
   });
 
   it("중복 없는 경기 기사와 읽을거리의 공개 경로를 반환한다", () => {
-    expect(STORIES.filter(story => story.kind !== "match-report").map(story => story.slug)).toEqual(["kleague-final-day-goals-table", "draw-first-rank-audit", "laliga-draw-sample", "points-and-elo", "probability-and-accuracy"]);
-    expect(new Set(STORIES.map((story) => story.slug)).size).toBe(8);
+    expect(STORIES.filter(story => story.kind !== "match-report").map(story => story.slug)).toEqual(["kleague-split-points-boundary", "kleague-final-day-goals-table", "draw-first-rank-audit", "laliga-draw-sample", "points-and-elo", "probability-and-accuracy"]);
+    expect(new Set(STORIES.map((story) => story.slug)).size).toBe(9);
     expect(STORY_PATHS).toEqual(["/stories", ...STORIES.map((story) => `/stories/${story.slug}`)]);
     expect(STORY_PATHS.some((path) => path.endsWith(".json"))).toBe(false);
-    expect(storyCards().match(/<article /g)).toHaveLength(8);
+    expect(storyCards().match(/<article /g)).toHaveLength(9);
     for (const story of STORIES) expect(story.body.match(/<h2>/g)!.length).toBeGreaterThanOrEqual(story.kind === "match-report" ? 3 : 5);
   });
 
   it.each(STORIES)("$slug 의미 구조·출처·안전한 JSON-LD", (story) => {
-    const html = renderStory(story.slug, Date.parse("2026-12-08T08:00:00+09:00"))!;
+    const html = renderStory(story.slug, Date.parse("2026-12-11T08:00:00+09:00"))!;
     expect(html.match(/<h1(?:\s[^>]*)?>/g)).toHaveLength(1);
     expect(html).toContain('<article class="site-prose story-article">');
     expect(html).toContain(`<link rel="canonical" href="https://hyeoks.com/stories/${story.slug}">`);
@@ -107,4 +108,21 @@ it("최종전 리뷰는 예약 시각 이전에는 기사와 사이트맵에 노
   expect(publishedStoryPaths(at-1)).not.toContain("/stories/"+slug);
   expect(renderStory(slug, at)).toContain("순위를 뒤집은 골은 세 개");
   expect(readingStories(at)[0].slug).toBe(slug);
+});
+
+it("규정 해설은 예약 시각 이전에는 기사·스냅샷·사이트맵에 노출되지 않고 이후 계산을 재현한다", () => {
+  const slug = SPLIT_RULE_STORY.slug, at = Date.parse("2026-12-11T07:30:00+09:00");
+  expect(renderStory(slug, at-1)).toBeNull();
+  expect(publishedStoryPaths(at-1)).not.toContain("/stories/"+slug);
+  expect(publishedStoryPaths(at)).toContain("/stories/"+slug);
+  expect(readingStories(at)[0].slug).toBe(slug);
+  const rows = SPLIT_RULE_SNAPSHOT.final.rows;
+  const groupA = rows.filter(r => r[1] === "A"), groupB = rows.filter(r => r[1] === "B");
+  const minA = Math.min(...groupA.map(r => r[3]));
+  expect(groupB.filter(r => r[3] > minA).map(r => r[2])).toEqual(["제주", "안양"]);
+  const single = [...rows].sort((a, b) => b[3]-a[3] || b[7]-a[7] || b[9]-a[9] || b[4]-a[4]).map(r => r[2]);
+  expect(rows.filter(r => single.indexOf(r[2]) + 1 !== r[0]).map(r => r[2])).toEqual(["인천", "제주", "안양"]);
+  expect(rows.every(r => r[4]*3 + r[5] === r[3] && r[4]+r[5]+r[6] === 38 && r[7]-r[8] === r[9])).toBe(true);
+  expect(SPLIT_RULE_SNAPSHOT.round33.rows).toEqual([["인천",46,43,"A"],["제주",46,39,"B"]]);
+  expect(renderStory(slug, at)).toContain("제주가 2점 많았다");
 });
