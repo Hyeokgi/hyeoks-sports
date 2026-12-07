@@ -1,0 +1,34 @@
+import { describe, expect, it, vi } from "vitest";
+import { parseEduRss, pollEduTelegram } from "../src/lib/eduTelegram";
+
+const edu = "축구 상식·데이터";
+const item = (id: string, category = edu, when = "Tue, 08 Dec 2026 08:02:00 +0900", owner = "beauty017") => `<item><title><![CDATA[순위표 & 이야기]]></title><category><![CDATA[${category}]]></category><link><![CDATA[https://blog.naver.com/${owner}/${id}?fromRss=true]]></link><pubDate>${when}</pubDate></item>`;
+const now = Date.parse("2026-12-08T08:10:00+09:00");
+
+describe("네이버 교양 알림", () => {
+  it("교양과 해당 블로그의 공개 글만 포함하고, 중복을 제거한다", () => {
+    const id = "224505714334";
+    expect(parseEduRss(item(id)+item(id)+item("224505714335","회차별 분석")+item("224505714336",edu,"bad-date")+item("224505714337",edu,undefined,"wrong-owner"))).toEqual([{id,title:"순위표 & 이야기",at:Date.parse("2026-12-08T08:02:00+09:00"),url:`https://blog.naver.com/beauty017/${id}`}]);
+  });
+  it("개인 수신처가 없거나 그룹 ID이면 발송하거나 조회하지 않는다", async () => {
+    const request = vi.fn();
+    const KV = {} as KVNamespace;
+    await pollEduTelegram({KV,EDU_TELEGRAM_BOT_TOKEN:"12345678:FAKE-abcdefghijklmnopqrstuvw",EDU_TELEGRAM_CHAT_ID:"-10012345"},now,request);
+    expect(request).not.toHaveBeenCalled();
+  });
+  it("연결 이전 글은 보내지 않고 연결 메시지 및 이후 새 글은 한 번씩 보낸다", async () => {
+    let kvState: string | null = null;
+    const KV = {get:async()=>kvState?JSON.parse(kvState):null,put:async(_key:string,value:string)=>{kvState=value;}} as unknown as KVNamespace;
+    const texts: string[]=[];
+    const request = vi.fn(async (input: string | Request | URL, init?: RequestInit) => {
+      if (String(input).startsWith("https://api.telegram.org/")) {texts.push(JSON.parse(String(init?.body)).text);return Response.json({ok:true});}
+      return new Response(item("224505714334")+item("224505714335",edu,"Tue, 08 Dec 2026 08:12:00 +0900")+item("224505714336","결과와 복기","Tue, 08 Dec 2026 08:13:00 +0900"));
+    }) as unknown as typeof fetch;
+    const env={KV,EDU_TELEGRAM_BOT_TOKEN:"12345678:FAKE-abcdefghijklmnopqrstuvw",EDU_TELEGRAM_CHAT_ID:"12345678"};
+    for (const mins of [0,10,20]) await pollEduTelegram(env,now+mins*60e3,request);
+    expect(texts).toHaveLength(2);
+    expect(texts[0]).toContain("연결됐습니다");
+    expect(texts[1]).toContain("224505714335");
+    expect(texts[1]).not.toContain("224505714334");
+  });
+});
