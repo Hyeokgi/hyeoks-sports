@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseEduRss, pollEduTelegram } from "../src/lib/eduTelegram";
+import { parseEduRss, pollEduTelegram, webStoryNotices } from "../src/lib/eduTelegram";
 
 const edu = "축구 상식·데이터";
 const item = (id: string, category = edu, when = "Tue, 08 Dec 2026 08:02:00 +0900", owner = "beauty017") => `<item><title><![CDATA[순위표 & 이야기]]></title><category><![CDATA[${category}]]></category><link><![CDATA[https://blog.naver.com/${owner}/${id}?fromRss=true]]></link><pubDate>${when}</pubDate></item>`;
@@ -31,4 +31,23 @@ describe("네이버 교양 알림", () => {
     expect(texts[1]).toContain("224505714335");
     expect(texts[1]).not.toContain("224505714334");
   });
+});
+
+it("웹 스토리는 예약 시각 및 실제 운영 페이지와 사이트맵 확인 후 한 번만 알린다", async () => {
+  const at=Date.parse("2026-12-08T07:30:00+09:00"), slug="kleague-final-day-goals-table", url="https://hyeoks.com/stories/"+slug;
+  expect(webStoryNotices(at-1,at-60000)).toEqual([]);
+  expect(webStoryNotices(at,at-60000)[0]).toMatchObject({id:"web:"+slug,url});
+  let state={chat:"12345678",since:at-60000,sent:[] as string[]};
+  let visible=false; const texts:string[]=[];
+  const KV={get:async()=>state,put:async(_key:string,s:string)=>{state=JSON.parse(s);}} as unknown as KVNamespace;
+  const request=vi.fn(async(input:string|URL|Request,init?:RequestInit)=>{
+    if(String(input).includes("api.telegram.org")){texts.push(JSON.parse(String(init?.body)).text); return Response.json({ok:true});}
+    if(String(input)===url) return new Response('<link rel="canonical" href="'+url+'">',{status:visible?200:404});
+    if(String(input).includes("sitemap.xml")) return new Response('<loc>'+url+'</loc>');
+    return new Response('',{status:503});
+  }) as unknown as typeof fetch;
+  const env={KV,EDU_TELEGRAM_BOT_TOKEN:"12345678:FAKE-abcdefghijklmnopqrstuvw",EDU_TELEGRAM_CHAT_ID:"12345678"};
+  await pollEduTelegram(env,at,request); expect(texts).toHaveLength(0);
+  visible=true; await pollEduTelegram(env,at,request); await pollEduTelegram(env,at,request);
+  expect(texts).toHaveLength(1); expect(texts[0]).toContain("웹 스토리 발행"); expect(texts[0]).toContain(url);
 });
