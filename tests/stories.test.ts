@@ -24,16 +24,16 @@ describe("고정 편집 기사와 집계 자료", () => {
   });
 
   it("중복 없는 경기 기사와 읽을거리의 공개 경로를 반환한다", () => {
-    expect(STORIES.filter(story => story.kind !== "match-report").map(story => story.slug)).toEqual(["draw-first-rank-audit", "laliga-draw-sample", "points-and-elo", "probability-and-accuracy"]);
-    expect(new Set(STORIES.map((story) => story.slug)).size).toBe(7);
+    expect(STORIES.filter(story => story.kind !== "match-report").map(story => story.slug)).toEqual(["kleague-final-day-goals-table", "draw-first-rank-audit", "laliga-draw-sample", "points-and-elo", "probability-and-accuracy"]);
+    expect(new Set(STORIES.map((story) => story.slug)).size).toBe(8);
     expect(STORY_PATHS).toEqual(["/stories", ...STORIES.map((story) => `/stories/${story.slug}`)]);
     expect(STORY_PATHS.some((path) => path.endsWith(".json"))).toBe(false);
-    expect(storyCards().match(/<article /g)).toHaveLength(7);
+    expect(storyCards().match(/<article /g)).toHaveLength(8);
     for (const story of STORIES) expect(story.body.match(/<h2>/g)!.length).toBeGreaterThanOrEqual(story.kind === "match-report" ? 3 : 5);
   });
 
   it.each(STORIES)("$slug 의미 구조·출처·안전한 JSON-LD", (story) => {
-    const html = renderStory(story.slug, Date.parse("2026-12-01T08:00:00+09:00"))!;
+    const html = renderStory(story.slug, Date.parse("2026-12-08T08:00:00+09:00"))!;
     expect(html.match(/<h1(?:\s[^>]*)?>/g)).toHaveLength(1);
     expect(html).toContain('<article class="site-prose story-article">');
     expect(html).toContain(`<link rel="canonical" href="https://hyeoks.com/stories/${story.slug}">`);
@@ -99,4 +99,12 @@ it("예정 시각 전에는 기사, 홈 카드, 사이트맵에 노출하지 않
   expect(renderStory(slug, at)).toContain('7경기 · 18.9%');
   expect(readingStories(at)[0]).toBe(DRAW_RANK_STORY);
   expect(publishedStoryPaths(at)).toContain('/stories/'+slug);
+});
+
+it("최종전 리뷰는 예약 시각 이전에는 기사와 사이트맵에 노출되지 않는다", () => {
+  const slug = "kleague-final-day-goals-table", at = Date.parse("2026-12-08T07:30:00+09:00");
+  expect(renderStory(slug, at-1)).toBeNull();
+  expect(publishedStoryPaths(at-1)).not.toContain("/stories/"+slug);
+  expect(renderStory(slug, at)).toContain("순위를 뒤집은 골은 세 개");
+  expect(readingStories(at)[0].slug).toBe(slug);
 });
