@@ -7,6 +7,9 @@ export interface Env {
   GEMINI_API_KEY?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
+  // 교양용 비밀값. 기존 회차 알림과 독립한다.
+  EDU_TELEGRAM_BOT_TOKEN?: string;
+  EDU_TELEGRAM_CHAT_ID?: string;
   ADMIN_TOKEN?: string;
   // 마감 12·6·3·1시간 전 수집 호출용 GitHub 토큰(fine-grained, 이 저장소 Actions: Read and write).
   // 없으면 src/cron/deadlineTrigger.ts가 조용히 건너뛴다.

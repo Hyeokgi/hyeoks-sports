@@ -57,6 +57,8 @@ function withSiteChrome(res: Response, path: string): Response {
 const ROUND_ID_RE = /^\/api\/rounds\/(\d+)(?:\/(predict|combinations|report|exclusive-pick))?$/;
 // 회차 분석 페이지(공개)와 블로그 초안. 정적 자산에 없는 경로라 워커로 넘어온다.
 const ROUND_PAGE_RE = /^\/round\/(\d+)(\/draft)?\/?$/;
+import { pollEduTelegram } from "./lib/eduTelegram";
+
 const ROUND_DATA_RE = /^\/round\/(\d+)\/data\.json$/;
 // 경기별 분석 페이지(docs/specs/002). 주소 조각은 영문 소문자·숫자·하이픈만(fixtures.ts slugifyTeam).
 const MATCH_PAGE_RE = /^\/match\/([a-z0-9-]{5,160})\/?$/;
@@ -259,7 +261,7 @@ export default {
       console.log(`syncFixtures: ${JSON.stringify(result)}`);
     } else if (controller.cron === "*/10 * * * *") {
       // 마감 12·6·3·1시간 전 배당·투표율 수집 호출(토큰 없으면 건너뜀)
-      const result = await runDeadlineTrigger(env);
+      const [result] = await Promise.all([runDeadlineTrigger(env), pollEduTelegram(env)]);
       if (result.reason !== "none_due") console.log(`deadlineTrigger: ${JSON.stringify(result)}`);
     }
   },
