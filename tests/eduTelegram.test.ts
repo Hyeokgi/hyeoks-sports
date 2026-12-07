@@ -21,6 +21,8 @@ describe("네이버 교양 알림", () => {
     const KV = {get:async()=>kvState?JSON.parse(kvState):null,put:async(_key:string,value:string)=>{kvState=value;}} as unknown as KVNamespace;
     const texts: string[]=[];
     const request = vi.fn(async (input: string | Request | URL, init?: RequestInit) => {
+      // 이전 Worker 호환성에서는 error 모드가 실제 네트워크 전에 예외를 낸다.
+      if (init?.redirect === "error") throw new TypeError("redirect mode unsupported");
       if (String(input).startsWith("https://api.telegram.org/")) {texts.push(JSON.parse(String(init?.body)).text);return Response.json({ok:true});}
       return new Response(item("224505714334")+item("224505714335",edu,"Tue, 08 Dec 2026 08:12:00 +0900")+item("224505714336","결과와 복기","Tue, 08 Dec 2026 08:13:00 +0900"));
     }) as unknown as typeof fetch;
@@ -41,6 +43,7 @@ it("웹 스토리는 예약 시각 및 실제 운영 페이지와 사이트맵 �
   let visible=false; const texts:string[]=[];
   const KV={get:async()=>state,put:async(_key:string,s:string)=>{state=JSON.parse(s);}} as unknown as KVNamespace;
   const request=vi.fn(async(input:string|URL|Request,init?:RequestInit)=>{
+    if(init?.redirect === "error") throw new TypeError("redirect mode unsupported");
     if(String(input).includes("api.telegram.org")){texts.push(JSON.parse(String(init?.body)).text); return Response.json({ok:true});}
     if(String(input)===url) return new Response('<link rel="canonical" href="'+url+'">',{status:visible?200:404});
     if(String(input).includes("sitemap.xml")) return new Response('<loc>'+url+'</loc>');
@@ -50,4 +53,18 @@ it("웹 스토리는 예약 시각 및 실제 운영 페이지와 사이트맵 �
   await pollEduTelegram(env,at,request); expect(texts).toHaveLength(0);
   visible=true; await pollEduTelegram(env,at,request); await pollEduTelegram(env,at,request);
   expect(texts).toHaveLength(1); expect(texts[0]).toContain("웹 스토리 발행"); expect(texts[0]).toContain(url);
+});
+
+it("리디렉션은 따라가지 않으며 실패 상태만 남기고 성공으로 저장하지 않는다", async () => {
+  const put=vi.fn(), KV={get:async()=>null,put} as unknown as KVNamespace;
+  const warn=vi.spyOn(console,"warn").mockImplementation(()=>{});
+  const request=vi.fn(async(_input:string|Request|URL,init?:RequestInit)=>{
+    expect(init?.redirect).toBe("manual");
+    return new Response(null,{status:302,headers:{Location:"https://example.test/"}});
+  }) as unknown as typeof fetch;
+  try {
+    await pollEduTelegram({KV,EDU_TELEGRAM_BOT_TOKEN:"12345678:FAKE-abcdefghijklmnopqrstuvw",EDU_TELEGRAM_CHAT_ID:"12345678"},now,request);
+    expect(request).toHaveBeenCalledTimes(1); expect(put).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("eduTelegram: Telegram HTTP status",302);
+  } finally {warn.mockRestore();}
 });
