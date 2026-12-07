@@ -31,14 +31,23 @@ export async function pollEduTelegram(env: Pick<Env, "KV" | "EDU_TELEGRAM_BOT_TO
   const token = env.EDU_TELEGRAM_BOT_TOKEN?.trim() ?? "";
   const chat = env.EDU_TELEGRAM_CHAT_ID?.trim() ?? "";
   if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(token) || !/^[1-9]\d{4,15}$/.test(chat)) return;
+  let phase = "kv-read";
   const send = async (text: string) => {
-    const res = await request(`https://api.telegram.org/bot${token}/sendMessage`, { method:"POST", redirect:"error", signal:AbortSignal.timeout(5000), headers:{"content-type":"application/json"}, body:JSON.stringify({chat_id:chat,text,link_preview_options:{is_disabled:true}}) });
-    return res.ok && (await res.json<{ok?: boolean}>()).ok === true;
+    phase = "telegram-request";
+    // compat date 2025-07-01에서는 redirect:error가 요청 전에 예외를 낸다. manual도 리디렉션을 따르지 않는다.
+    const res = await request(`https://api.telegram.org/bot${token}/sendMessage`, { method:"POST", redirect:"manual", signal:AbortSignal.timeout(5000), headers:{"content-type":"application/json"}, body:JSON.stringify({chat_id:chat,text,link_preview_options:{is_disabled:true}}) });
+    if (!res.ok) { console.warn("eduTelegram: Telegram HTTP status", res.status); return false; }
+    phase = "telegram-response";
+    const accepted = (await res.json<{ok?: boolean}>()).ok === true;
+    if (!accepted) console.warn("eduTelegram: Telegram response not accepted");
+    return accepted;
   };
   try {
     const state = await env.KV.get<State>(KEY,"json");
     if (!state || state.chat !== chat) {
       if (await send("HYEOKS 교양 글 알림이 연결됐습니다. 새 네이버 교양 글이 공개되면 여기에 알려드릴게요.")) {
+        console.log("eduTelegram: Telegram accepted connection test");
+        phase = "kv-write";
         await env.KV.put(KEY,JSON.stringify({chat,since:now,sent:[]}));
         console.log("eduTelegram: test sent");
       } else console.warn("eduTelegram: test not delivered");
@@ -53,7 +62,7 @@ export async function pollEduTelegram(env: Pick<Env, "KV" | "EDU_TELEGRAM_BOT_TO
     for (const candidate of todo) {
       if (candidate.id.startsWith("web:")) {
         try {
-          const opt = { redirect:"error", signal:AbortSignal.timeout(5000) } as const;
+          const opt = { redirect:"manual", signal:AbortSignal.timeout(5000) } as const;
           const [article,sitemap] = await Promise.all([request(candidate.url,opt),request(WEB+"/sitemap.xml",opt)]);
           if (!article.ok || /noindex/i.test(article.headers.get("x-robots-tag") ?? "") || !sitemap.ok || !(await article.text()).includes('rel="canonical" href="'+candidate.url+'"') || !(await sitemap.text()).includes("<loc>"+candidate.url+"</loc>")) continue;
         } catch { continue; }
@@ -63,11 +72,12 @@ export async function pollEduTelegram(env: Pick<Env, "KV" | "EDU_TELEGRAM_BOT_TO
     if (!post) return;
     const kst = new Date(post.at+9*3600_000).toISOString().slice(0,16).replace("T"," ");
     if (await send(`HYEOKS ${post.id.startsWith("web:") ? "웹 스토리" : "네이버 교양"} 발행\n${post.title}\n${kst} KST\n${post.url}`)) {
+      phase = "kv-write";
       await env.KV.put(KEY,JSON.stringify({...state,sent:[...state.sent,post.id].slice(-100)}));
       console.log("eduTelegram: new post sent");
     }
   } catch {
     // 예외 문자열에 토큰이 포함될 수 있으므로 출력하지 않는다.
-    console.warn("eduTelegram: request or state update failed");
+    console.warn("eduTelegram: step failed", phase);
   }
 }
