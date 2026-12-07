@@ -1,0 +1,52 @@
+// 공개 RSS에서 네이버 교양만 읽는다. 회차 알림 및 관리자 API와 분리한다.
+import type { Env } from "../types";
+const RSS = "https://rss.blog.naver.com/beauty017.xml";
+const KEY = "edu-telegram:v1:state";
+type State = { chat: string; since: number; sent: string[] };
+export type Notice = { id: string; title: string; url: string; at: number };
+function tag(xml: string, name: string): string {
+  const raw = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`, "i").exec(xml)?.[1]?.trim() ?? "";
+  return (/^<!\[CDATA\[([\s\S]*)\]\]>$/.exec(raw)?.[1] ?? raw.replace(/&amp;/g, "&")).trim();
+}
+export function parseEduRss(xml: string): Notice[] {
+  const rows = new Map<string, Notice>();
+  for (const [,item] of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
+    if (tag(item,"category") !== "축구 상식·데이터") continue;
+    const id = /^https:\/\/blog\.naver\.com\/beauty017\/(\d{10,16})(?:[?#].*)?$/.exec(tag(item,"link"))?.[1];
+    const title = tag(item,"title").replace(/\s+/g," ").slice(0,240);
+    const at = Date.parse(tag(item,"pubDate"));
+    if (id && title && Number.isFinite(at)) rows.set(id,{id,title,at,url:`https://blog.naver.com/beauty017/${id}`});
+  }
+  return [...rows.values()].sort((a,b)=>a.at-b.at);
+}
+export async function pollEduTelegram(env: Pick<Env, "KV" | "EDU_TELEGRAM_BOT_TOKEN" | "EDU_TELEGRAM_CHAT_ID">, now = Date.now(), request = fetch): Promise<void> {
+  const token = env.EDU_TELEGRAM_BOT_TOKEN?.trim() ?? "";
+  const chat = env.EDU_TELEGRAM_CHAT_ID?.trim() ?? "";
+  if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(token) || !/^[1-9]\d{4,15}$/.test(chat)) return;
+  const send = async (text: string) => {
+    const res = await request(`https://api.telegram.org/bot${token}/sendMessage`, { method:"POST", redirect:"error", signal:AbortSignal.timeout(5000), headers:{"content-type":"application/json"}, body:JSON.stringify({chat_id:chat,text,link_preview_options:{is_disabled:true}}) });
+    return res.ok && (await res.json<{ok?: boolean}>()).ok === true;
+  };
+  try {
+    const state = await env.KV.get<State>(KEY,"json");
+    if (!state || state.chat !== chat) {
+      if (await send("HYEOKS 교양 글 알림이 연결됐습니다. 새 네이버 교양 글이 공개되면 여기에 알려드릴게요.")) {
+        await env.KV.put(KEY,JSON.stringify({chat,since:now,sent:[]}));
+        console.log("eduTelegram: test sent");
+      } else console.warn("eduTelegram: test not delivered");
+      return;
+    }
+    const feed = await request(RSS,{redirect:"follow",signal:AbortSignal.timeout(5000)});
+    if (!feed.ok) return;
+    const post = parseEduRss(await feed.text()).find(p=>p.at>state.since && p.at<=now && p.at>=now-7*86400_000 && !state.sent.includes(p.id));
+    if (!post) return;
+    const kst = new Date(post.at+9*3600_000).toISOString().slice(0,16).replace("T"," ");
+    if (await send(`HYEOKS 네이버 교양 발행\n${post.title}\n${kst} KST\n${post.url}`)) {
+      await env.KV.put(KEY,JSON.stringify({...state,sent:[...state.sent,post.id].slice(-100)}));
+      console.log("eduTelegram: new post sent");
+    }
+  } catch {
+    // 예외 문자열에 토큰이 포함될 수 있으므로 출력하지 않는다.
+    console.warn("eduTelegram: request or state update failed");
+  }
+}
