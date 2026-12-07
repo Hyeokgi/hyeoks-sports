@@ -1,5 +1,7 @@
 // 공개 RSS에서 네이버 교양만 읽는다. 회차 알림 및 관리자 API와 분리한다.
 import type { Env } from "../types";
+import { STORIES, storyIsPublished } from "./stories";
+const WEB = "https://hyeoks.com";
 const RSS = "https://rss.blog.naver.com/beauty017.xml";
 const KEY = "edu-telegram:v1:state";
 type State = { chat: string; since: number; sent: string[] };
@@ -19,6 +21,12 @@ export function parseEduRss(xml: string): Notice[] {
   }
   return [...rows.values()].sort((a,b)=>a.at-b.at);
 }
+export function webStoryNotices(now: number, since: number): Notice[] {
+  return STORIES.flatMap(story=>{
+    const at = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(story.publishedAt) ? story.publishedAt+"T00:00:00+09:00" : story.publishedAt);
+    return /^[a-z0-9-]+$/.test(story.slug) && at>since && storyIsPublished(story,now) ? [{id:"web:"+story.slug,title:story.title,url:WEB+"/stories/"+story.slug,at}] : [];
+  });
+}
 export async function pollEduTelegram(env: Pick<Env, "KV" | "EDU_TELEGRAM_BOT_TOKEN" | "EDU_TELEGRAM_CHAT_ID">, now = Date.now(), request = fetch): Promise<void> {
   const token = env.EDU_TELEGRAM_BOT_TOKEN?.trim() ?? "";
   const chat = env.EDU_TELEGRAM_CHAT_ID?.trim() ?? "";
@@ -36,12 +44,25 @@ export async function pollEduTelegram(env: Pick<Env, "KV" | "EDU_TELEGRAM_BOT_TO
       } else console.warn("eduTelegram: test not delivered");
       return;
     }
-    const feed = await request(RSS,{redirect:"follow",signal:AbortSignal.timeout(5000)});
-    if (!feed.ok) return;
-    const post = parseEduRss(await feed.text()).find(p=>p.at>state.since && p.at<=now && p.at>=now-7*86400_000 && !state.sent.includes(p.id));
+    const naver = async (): Promise<Notice[]> => {
+      try { const feed = await request(RSS,{redirect:"follow",signal:AbortSignal.timeout(5000)}); return feed.ok ? parseEduRss(await feed.text()) : []; }
+      catch { return []; }
+    };
+    const todo = [...webStoryNotices(now,state.since), ...await naver()].filter(p=>p.at>state.since && p.at<=now && p.at>=now-7*86400_000 && !state.sent.includes(p.id)).sort((a,b)=>a.at-b.at);
+    let post: Notice | undefined;
+    for (const candidate of todo) {
+      if (candidate.id.startsWith("web:")) {
+        try {
+          const opt = { redirect:"error", signal:AbortSignal.timeout(5000) } as const;
+          const [article,sitemap] = await Promise.all([request(candidate.url,opt),request(WEB+"/sitemap.xml",opt)]);
+          if (!article.ok || /noindex/i.test(article.headers.get("x-robots-tag") ?? "") || !sitemap.ok || !(await article.text()).includes('rel="canonical" href="'+candidate.url+'"') || !(await sitemap.text()).includes("<loc>"+candidate.url+"</loc>")) continue;
+        } catch { continue; }
+      }
+      post=candidate; break;
+    }
     if (!post) return;
     const kst = new Date(post.at+9*3600_000).toISOString().slice(0,16).replace("T"," ");
-    if (await send(`HYEOKS 네이버 교양 발행\n${post.title}\n${kst} KST\n${post.url}`)) {
+    if (await send(`HYEOKS ${post.id.startsWith("web:") ? "웹 스토리" : "네이버 교양"} 발행\n${post.title}\n${kst} KST\n${post.url}`)) {
       await env.KV.put(KEY,JSON.stringify({...state,sent:[...state.sent,post.id].slice(-100)}));
       console.log("eduTelegram: new post sent");
     }
