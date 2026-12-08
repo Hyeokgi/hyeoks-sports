@@ -1,4 +1,5 @@
 import { SPLIT_RULE_SNAPSHOT, SPLIT_RULE_STORY } from "../src/lib/splitRuleStory";
+import { HULL_SPURS_SNAPSHOT, HULL_SPURS_STORY } from "../src/lib/hullSpursStory";
 import { DRAW_RANK_SNAPSHOT, DRAW_RANK_STORY, summarizeDrawAudit } from "../src/lib/drawRankStory";
 import { describe, expect, beforeEach, afterEach, vi, it } from "vitest";
 import { LALIGA_SNAPSHOT, STORIES, STORY_PATHS, storyCards, renderStoriesIndex, renderStory, publishedStoryPaths, readingStories } from "../src/lib/stories";
@@ -25,16 +26,16 @@ describe("고정 편집 기사와 집계 자료", () => {
   });
 
   it("중복 없는 경기 기사와 읽을거리의 공개 경로를 반환한다", () => {
-    expect(STORIES.filter(story => story.kind !== "match-report").map(story => story.slug)).toEqual(["kleague-split-points-boundary", "kleague-final-day-goals-table", "draw-first-rank-audit", "laliga-draw-sample", "points-and-elo", "probability-and-accuracy"]);
-    expect(new Set(STORIES.map((story) => story.slug)).size).toBe(9);
+    expect(STORIES.filter(story => story.kind !== "match-report").map(story => story.slug)).toEqual(["hull-spurs-one-point-gap", "kleague-split-points-boundary", "kleague-final-day-goals-table", "draw-first-rank-audit", "laliga-draw-sample", "points-and-elo", "probability-and-accuracy"]);
+    expect(new Set(STORIES.map((story) => story.slug)).size).toBe(10);
     expect(STORY_PATHS).toEqual(["/stories", ...STORIES.map((story) => `/stories/${story.slug}`)]);
     expect(STORY_PATHS.some((path) => path.endsWith(".json"))).toBe(false);
-    expect(storyCards().match(/<article /g)).toHaveLength(9);
+    expect(storyCards().match(/<article /g)).toHaveLength(10);
     for (const story of STORIES) expect(story.body.match(/<h2>/g)!.length).toBeGreaterThanOrEqual(story.kind === "match-report" ? 3 : 5);
   });
 
   it.each(STORIES)("$slug 의미 구조·출처·안전한 JSON-LD", (story) => {
-    const html = renderStory(story.slug, Date.parse("2026-12-11T08:00:00+09:00"))!;
+    const html = renderStory(story.slug, Date.parse("2026-12-14T08:00:00+09:00"))!;
     expect(html.match(/<h1(?:\s[^>]*)?>/g)).toHaveLength(1);
     expect(html).toContain('<article class="site-prose story-article">');
     expect(html).toContain(`<link rel="canonical" href="https://hyeoks.com/stories/${story.slug}">`);
@@ -125,4 +126,27 @@ it("규정 해설은 예약 시각 이전에는 기사·스냅샷·사이트맵�
   expect(rows.every(r => r[4]*3 + r[5] === r[3] && r[4]+r[5]+r[6] === 38 && r[7]-r[8] === r[9])).toBe(true);
   expect(SPLIT_RULE_SNAPSHOT.round33.rows).toEqual([["인천",46,43,"A"],["제주",46,39,"B"]]);
   expect(renderStory(slug, at)).toContain("제주가 2점 많았다");
+});
+
+it("헐·토트넘 경기 전 글은 예약 시각 이전에는 기사·스냅샷·사이트맵에 노출되지 않고 이후 계산을 재현한다", () => {
+  const slug = HULL_SPURS_STORY.slug, at = Date.parse("2026-12-14T07:30:00+09:00");
+  expect(slug).toBe("hull-spurs-one-point-gap");
+  expect(renderStory(slug, at-1)).toBeNull();
+  expect(publishedStoryPaths(at-1)).not.toContain("/stories/"+slug);
+  expect(publishedStoryPaths(at)).toContain("/stories/"+slug);
+  expect(readingStories(at)[0].slug).toBe(slug);
+  expect(Date.parse(HULL_SPURS_SNAPSHOT.fixture.kickoffKst)).toBeGreaterThan(at);
+  const [hull, spurs] = HULL_SPURS_SNAPSHOT.table14.rows;
+  for (const r of [hull, spurs]) { expect(r[3]*3 + r[4]).toBe(r[9]); expect(r[3]+r[4]+r[5]).toBe(r[2]); expect(r[6]-r[7]).toBe(r[8]); }
+  const pts = (rows: readonly (readonly [string, string, string, number, number])[]) => rows.reduce((s, r) => s + (r[3] > r[4] ? 3 : r[3] === r[4] ? 1 : 0), 0);
+  const hp = pts(HULL_SPURS_SNAPSHOT.last5.hull), sp = pts(HULL_SPURS_SNAPSHOT.last5.spurs);
+  expect([hp, sp]).toEqual([10, 8]);
+  expect([hull[9] - hp, spurs[9] - sp]).toEqual([HULL_SPURS_SNAPSHOT.derived.first9Points.hull, HULL_SPURS_SNAPSHOT.derived.first9Points.spurs]);
+  expect(pts(HULL_SPURS_SNAPSHOT.last5.hull.slice(1))).toBe(HULL_SPURS_SNAPSHOT.derived.after1107Points.hull);
+  expect(pts(HULL_SPURS_SNAPSHOT.last5.spurs.slice(1))).toBe(HULL_SPURS_SNAPSHOT.derived.after1107Points.spurs);
+  expect(HULL_SPURS_SNAPSHOT.derived.leagueTotals.draws / HULL_SPURS_SNAPSHOT.derived.leagueTotals.matches).toBeCloseTo(0.3, 5);
+  const html = renderStory(slug, at)!;
+  expect(html).toContain("10점 대 8점");
+  expect(html).toContain("/stories/" + slug + "/snapshot.json");
+  expect(HULL_SPURS_STORY.body).not.toMatch(/배당|베팅|배팅|추천/);
 });
