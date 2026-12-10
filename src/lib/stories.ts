@@ -1,4 +1,5 @@
 import { FOOTBALL_NEWS, FOOTBALL_NEWS_SNAPSHOTS } from "./footballNews";
+import { EPL_TIE_ORDER_STORY, EPL_TIE_ORDER_SNAPSHOT } from "./eplTieOrderStory";
 import { DRAW_RANK_STORY, DRAW_RANK_SNAPSHOT } from "./drawRankStory";
 import { FINAL_ROUND_STORY, FINAL_ROUND_SNAPSHOT } from "./finalRoundStory";
 import { SPLIT_RULE_STORY, SPLIT_RULE_SNAPSHOT } from "./splitRuleStory";
@@ -54,6 +55,7 @@ export const LALIGA_SNAPSHOT = {
 
 export const STORIES: readonly Story[] = [
   ...FOOTBALL_NEWS,
+  EPL_TIE_ORDER_STORY,
   HULL_SPURS_STORY,
   SPLIT_RULE_STORY,
   FINAL_ROUND_STORY,
@@ -110,7 +112,7 @@ export const STORIES: readonly Story[] = [
 export const STORY_PATHS: readonly string[] = ["/stories", ...STORIES.map((story) => `/stories/${story.slug}`)];
 
 
-export const STORY_SNAPSHOTS: Readonly<Record<string, unknown>> = { "laliga-draw-sample": LALIGA_SNAPSHOT, ...FOOTBALL_NEWS_SNAPSHOTS, [DRAW_RANK_STORY.slug]: DRAW_RANK_SNAPSHOT, [FINAL_ROUND_STORY.slug]: FINAL_ROUND_SNAPSHOT, [SPLIT_RULE_STORY.slug]: SPLIT_RULE_SNAPSHOT, [HULL_SPURS_STORY.slug]: HULL_SPURS_SNAPSHOT };
+export const STORY_SNAPSHOTS: Readonly<Record<string, unknown>> = { "laliga-draw-sample": LALIGA_SNAPSHOT, ...FOOTBALL_NEWS_SNAPSHOTS, [DRAW_RANK_STORY.slug]: DRAW_RANK_SNAPSHOT, [FINAL_ROUND_STORY.slug]: FINAL_ROUND_SNAPSHOT, [SPLIT_RULE_STORY.slug]: SPLIT_RULE_SNAPSHOT, [HULL_SPURS_STORY.slug]: HULL_SPURS_SNAPSHOT, [EPL_TIE_ORDER_STORY.slug]: EPL_TIE_ORDER_SNAPSHOT };
 /** 날짜만 쓴 발행일·경기일은 한국시간 날짜다. 자료 확인 시점보다 앞서 공개하지 않는다. */
 function calendarMs(value: string): number { return Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + "T00:00:00+09:00" : value); }
 export function storyIsPublished(story: Story, now = Date.now()): boolean {
