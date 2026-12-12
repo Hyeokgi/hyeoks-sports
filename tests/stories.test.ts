@@ -3,7 +3,14 @@ import { HULL_SPURS_SNAPSHOT, HULL_SPURS_STORY } from "../src/lib/hullSpursStory
 import { EPL_TIE_ORDER_SNAPSHOT, EPL_TIE_ORDER_STORY } from "../src/lib/eplTieOrderStory";
 import { DRAW_RANK_SNAPSHOT, DRAW_RANK_STORY, summarizeDrawAudit } from "../src/lib/drawRankStory";
 import { describe, expect, beforeEach, afterEach, vi, it } from "vitest";
-import { LALIGA_SNAPSHOT, STORIES, STORY_PATHS, storyCards, renderStoriesIndex, renderStory, publishedStoryPaths, readingStories } from "../src/lib/stories";
+import { LALIGA_SNAPSHOT, STORIES, STORY_PATHS, storyCards, renderStoriesIndex, renderStory, publishedStoryPaths, readingStories, storyIsPublished } from "../src/lib/stories";
+
+// 새 기사를 올릴 때마다 기사 목록·개수·렌더 시각을 손으로 고치지 않도록, 값은 STORIES에서 계산한다.
+// 예전에는 고정값(목록 7개 → 8개, 렌더 시각 12-11 → 12-14 → 12-17)이라 기사 커밋이 테스트 커밋보다
+// 먼저 올라가면 CI가 매번 실패했다(e78a7ea, 39e6288).
+// ALL_LIVE_AT: 모든 기사의 발행 시각과 자료 확인 시각 중 가장 늦은 때. 이 시각에는 모든 기사가 공개 상태다.
+const kstMs = (value: string) => Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + "T00:00:00+09:00" : value);
+const ALL_LIVE_AT = Math.max(...STORIES.flatMap((story) => [kstMs(story.publishedAt), story.dataAsOf == null ? NaN : Date.parse(story.dataAsOf)]).filter(Number.isFinite));
 
 function jsonLd(html: string): Record<string, any>[] {
   return [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((match) => JSON.parse(match[1]));
@@ -27,16 +34,24 @@ describe("고정 편집 기사와 집계 자료", () => {
   });
 
   it("중복 없는 경기 기사와 읽을거리의 공개 경로를 반환한다", () => {
-    expect(STORIES.filter(story => story.kind !== "match-report").map(story => story.slug)).toEqual(["epl-points-gd-tie-order", "hull-spurs-one-point-gap", "kleague-split-points-boundary", "kleague-final-day-goals-table", "draw-first-rank-audit", "laliga-draw-sample", "points-and-elo", "probability-and-accuracy"]);
-    expect(new Set(STORIES.map((story) => story.slug)).size).toBe(11);
+    const reading = STORIES.filter(story => story.kind !== "match-report").map(story => story.slug);
+    // 새 읽을거리는 목록 맨 앞에 추가한다(발행 최신순). 기존 글이 빠지지 않았는지만 고정 목록으로 확인한다.
+    expect(reading).toEqual(readingStories(ALL_LIVE_AT).map(story => story.slug));
+    expect(reading).toEqual(expect.arrayContaining(["epl-points-gd-tie-order", "hull-spurs-one-point-gap", "kleague-split-points-boundary", "kleague-final-day-goals-table", "draw-first-rank-audit", "laliga-draw-sample", "points-and-elo", "probability-and-accuracy"]));
+    expect(new Set(STORIES.map((story) => story.slug)).size).toBe(STORIES.length);
     expect(STORY_PATHS).toEqual(["/stories", ...STORIES.map((story) => `/stories/${story.slug}`)]);
     expect(STORY_PATHS.some((path) => path.endsWith(".json"))).toBe(false);
-    expect(storyCards().match(/<article /g)).toHaveLength(11);
+    expect(storyCards().match(/<article /g)).toHaveLength(STORIES.length);
     for (const story of STORIES) expect(story.body.match(/<h2>/g)!.length).toBeGreaterThanOrEqual(story.kind === "match-report" ? 3 : 5);
   });
 
+  it("모든 기사가 공개된 시각을 STORIES에서 계산한다", () => {
+    expect(Number.isFinite(ALL_LIVE_AT)).toBe(true);
+    expect(STORIES.every((story) => storyIsPublished(story, ALL_LIVE_AT))).toBe(true);
+  });
+
   it.each(STORIES)("$slug 의미 구조·출처·안전한 JSON-LD", (story) => {
-    const html = renderStory(story.slug, Date.parse("2026-12-17T08:00:00+09:00"))!;
+    const html = renderStory(story.slug, ALL_LIVE_AT)!;
     expect(html.match(/<h1(?:\s[^>]*)?>/g)).toHaveLength(1);
     expect(html).toContain('<article class="site-prose story-article">');
     expect(html).toContain(`<link rel="canonical" href="https://hyeoks.com/stories/${story.slug}">`);
