@@ -216,6 +216,7 @@ export const HULL_SPURS_STORY = {
   "scope": "2026-27 프리미어리그 14라운드 종료 시점의 헐 시티·토트넘 기록과 두 팀의 최근 5경기",
   "readingMinutes": 4,
   "kind": "reading",
+  featureStat: { value: "10:8", label: "헐 · 토트넘 4경기 승점" },
   "topic": "EPL 경기 전 데이터",
   "sources": [
   "https://www.premierleague.com/en/news/4743152/fixture-amendments-for-premier-league-matches-in-december",
