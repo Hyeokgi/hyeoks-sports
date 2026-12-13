@@ -1,4 +1,4 @@
-// 공개 홈과 사전 예측 성적. 10분 캐시로 동일한 데이터 조회를 방문마다 반복하지 않는다.
+// 홈은 자체 기사만 렌더링하고 DB를 읽는 예측 성적표에만 10분 캐시를 둔다.
 import { loadPublicPerformance } from "../lib/publicPerformance";
 import { renderDataHome } from "../lib/dataHome";
 import { renderPerformancePage } from "../lib/performancePage";
@@ -16,7 +16,8 @@ async function cachedPage(path: string, make: () => Promise<Response>): Promise<
 }
 export async function handleDataHome(_env: Env): Promise<Response> {
   // 기사 본문은 DB 장애와 함께 사라지지 않는다. 최신 데이터는 각 자료 페이지에서 조회한다.
-  return cachedPage("/", async () => publicHtml(renderDataHome({ generatedAt: new Date().toISOString(), matches: [], performance: null, performanceUnavailable: false, rounds: [] }),200,TTL));
+  // 예약 시각 직전에 저장된 목록이 발행 후에도 남지 않도록 홈은 매 요청 시 공개 여부를 판단한다.
+  return publicHtml(renderDataHome({ generatedAt: new Date().toISOString(), matches: [], performance: null, performanceUnavailable: false, rounds: [] }), 200, 0);
 }
 export async function handlePerformancePage(env: Env): Promise<Response> {
   return cachedPage("/performance", async () => publicHtml(renderPerformancePage(await loadPublicPerformance(env)),200,TTL));
