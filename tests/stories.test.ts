@@ -1,5 +1,6 @@
 import { SPLIT_RULE_SNAPSHOT, SPLIT_RULE_STORY } from "../src/lib/splitRuleStory";
 import { HULL_SPURS_SNAPSHOT, HULL_SPURS_STORY } from "../src/lib/hullSpursStory";
+import { LEE_KANG_IN_VALENCIA_SNAPSHOT, LEE_KANG_IN_VALENCIA_STORY } from "../src/lib/leeKangInValenciaStory";
 import { EPL_TIE_ORDER_SNAPSHOT, EPL_TIE_ORDER_STORY } from "../src/lib/eplTieOrderStory";
 import { DRAW_RANK_SNAPSHOT, DRAW_RANK_STORY, summarizeDrawAudit } from "../src/lib/drawRankStory";
 import { describe, expect, beforeEach, afterEach, vi, it } from "vitest";
@@ -188,4 +189,41 @@ it("EPL 순위 규정 글은 예약 시각 이전에는 기사·스냅샷·사�
   expect(html).toContain("승점 22점");
   expect(html).toContain("/stories/" + slug + "/snapshot.json");
   expect(EPL_TIE_ORDER_STORY.body).not.toMatch(/배당|베팅|배팅|추천/);
+});
+
+it("이강인 발렌시아전 글은 예약 시각 이전에는 기사·스냅샷·사이트맵에 노출되지 않고 이후 기록 비교를 재현한다", () => {
+  const slug = LEE_KANG_IN_VALENCIA_STORY.slug, at = Date.parse("2026-12-20T07:30:00+09:00");
+  expect(slug).toBe("lee-kang-in-valencia-rating-gap");
+  expect(renderStory(slug, at-1)).toBeNull();
+  expect(publishedStoryPaths(at-1)).not.toContain("/stories/"+slug);
+  expect(publishedStoryPaths(at)).toContain("/stories/"+slug);
+  expect(readingStories(at)[0].slug).toBe(slug);
+  const s = LEE_KANG_IN_VALENCIA_SNAPSHOT, pre = s.baselinePre.totals, post = s.baselinePost.totals, m = s.matchStats.fotmob;
+  expect(s.baselinePost.minutes - s.baselinePre.minutes).toBe(m.minutes);
+  expect(post.shots - pre.shots).toBe(m.shots);
+  expect(post.shotsOnTarget - pre.shotsOnTarget).toBe(m.shotsOnTarget);
+  expect(post.chancesCreated - pre.chancesCreated).toBe(m.chancesCreated);
+  expect(post.successfulPasses - pre.successfulPasses).toBe(m.successfulPasses);
+  expect(post.dribblesWon - pre.dribblesWon).toBe(m.dribblesWon);
+  expect(post.dribbleAttempts - pre.dribbleAttempts).toBe(m.dribbleAttempts);
+  expect(post.duelsWon - pre.duelsWon).toBe(m.duelsWon);
+  expect(post.duelAttempts - pre.duelAttempts).toBe(m.duelAttempts);
+  expect(post.touches - pre.touches).toBe(m.touches);
+  expect(post.foulsWon - pre.foulsWon).toBe(m.foulsWon);
+  expect(Math.round((post.xG - pre.xG) * 100) / 100).toBe(m.xG);
+  expect(Math.round((post.xA - pre.xA) * 100) / 100).toBe(m.xA);
+  const n90 = s.baselinePre.minutes / 90, r2 = (x: number) => Math.round(x * 100) / 100;
+  expect(r2(pre.dribblesWon / n90)).toBe(s.derived.per90.dribblesWon);
+  expect(r2(pre.duelsWon / n90)).toBe(s.derived.per90.duelsWon);
+  expect(r2(pre.foulsWon / n90)).toBe(s.derived.per90.foulsWon);
+  expect(r2(pre.xG / n90)).toBe(s.derived.per90.xG);
+  const read = (a: number, b: number) => Math.abs(a / b - 1) <= 0.15 ? "비슷" : a > b ? "높음" : "낮음";
+  for (const r of s.derived.readings) expect(read(r.match, r.baselinePer90)).toBe(r.reading);
+  expect(s.ratings.fotmob.match - s.ratings.fotmob.seasonBefore).toBeCloseTo(0.41, 2);
+  expect(s.ratings.apiFootball.match - s.ratings.apiFootball.seasonBefore).toBeCloseTo(-0.48, 2);
+  expect(s.matchStats.apiFootball.shots).toBe(2);
+  const html = renderStory(slug, at)!;
+  expect(html).toContain("6.64");
+  expect(html).toContain("/stories/" + slug + "/snapshot.json");
+  expect(LEE_KANG_IN_VALENCIA_STORY.body).not.toMatch(/배당|베팅|배팅|추천/);
 });
