@@ -241,6 +241,7 @@ export const SPLIT_RULE_STORY = {
   scope: "2026 K리그1 33라운드 종료 시점 인천·제주와 38라운드 12개 팀 최종 성적",
   readingMinutes: 4,
   kind: "reading",
+  featureStat: { value: "4골", label: "인천 · 제주 33라운드 다득점 차이" },
   topic: "K리그 파이널 규정",
   sources: [
   "https://www.kleague.com/about/competition.do",

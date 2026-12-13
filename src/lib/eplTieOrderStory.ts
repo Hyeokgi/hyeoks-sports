@@ -389,6 +389,7 @@ export const EPL_TIE_ORDER_STORY = {
   "scope": "2026-27 프리미어리그 14라운드 종료 시점의 순위표와 2026/27 핸드북 순위 결정 조항(C.4~C.7, C.17)",
   "readingMinutes": 5,
   "kind": "reading",
+  featureStat: { value: "3팀", label: "14라운드 승점 22점 동률" },
   "topic": "EPL 순위 규정",
   "sources": [
     "https://resources.premierleague.pulselive.com/premierleague/document/2026/10/22/24902579-d9e8-44b3-a9e4-777c7b3d7134/TM2040_PL-Handbook-and-Collateral-2026-27_Digital_21.10.pdf",
