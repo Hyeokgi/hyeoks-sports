@@ -26,6 +26,7 @@ describe("이야기 중심 공개 화면", () => {
     const prepare = vi.fn(() => { throw new Error("DB unavailable"); });
     const response = await handleDataHome({ DB: { prepare } } as any);
     expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("public, max-age=0");
     expect(await response.text()).toContain(STORIES[0].title);
     expect(prepare).not.toHaveBeenCalled();
   });

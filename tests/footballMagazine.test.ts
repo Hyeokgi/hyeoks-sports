@@ -31,10 +31,32 @@ describe("경기 재미를 먼저 읽는 매거진",()=>{
     expect(recentFootballStories(Date.parse("2026-11-19T12:00:00Z"))).toEqual([]);
     expect(recentFootballStories(now)).toHaveLength(3);
     expect(readingStories()).toHaveLength(3);
-    expect(home()).toContain("최근 경기에서 찾은 이야기");
+    expect(home()).toContain("함께 읽을 이야기");
     const archive=home("2026-12-01T12:00:00Z");
-    expect(archive).toContain("경기 이야기 다시 읽기");
+    expect(archive).toContain("함께 읽을 이야기");
+    expect(archive).not.toContain("최근 경기에서 찾은 이야기");
     expect(archive).not.toContain("요즘 경기엔 어떤 반전이 있었을까요?");
+  });
+  it("공개된 자체 기사 중 최신 글을 올리고 예약 시각 전에는 노출하지 않는다",()=>{
+    const latest=(html:string)=>html.split('class="news-lead"')[1].split('</article>')[0];
+    const before=home("2026-12-14T07:29:59+09:00");
+    expect(latest(before)).toContain("kleague-split-points-boundary");
+    expect(latest(before)).toContain("4골");
+    expect(before).not.toContain("hull-spurs-one-point-gap");
+    const section = before.split('id="h-stories"')[1].split('</section>')[0];
+    const secondary = Array.from(section.matchAll(/href="\/stories\/([^"#]+)"/g), m=>m[1]);
+    expect(secondary).toEqual(["kleague-final-day-goals-table", "draw-first-rank-audit"]);
+    const after=home("2026-12-14T07:30:00+09:00");
+    expect(latest(after)).toContain("hull-spurs-one-point-gap");
+    expect(latest(after)).toContain("10:8");
+    expect(after).not.toContain("epl-points-gd-tie-order");
+    expect(latest(home("2026-12-17T07:30:00+09:00"))).toContain("epl-points-gd-tie-order");
+    for (const html of [before,after]) {
+      const cards = Array.from(html.matchAll(/<h[23]><a href="\/stories\/([^"#]+)"/g), m=>m[1]);
+      expect(cards.length).toBe(html===before ? 9 : 10);
+      expect(new Set(cards).size).toBe(cards.length);
+      expect(latest(html)).not.toMatch(/<img|<iframe|href="https?:/);
+    }
   });
   it("자료 확인 전에는 홈·목록·직접 기사·JSON·사이트맵 경로가 함께 비공개다",()=>{
     for(const s of FOOTBALL_NEWS){
