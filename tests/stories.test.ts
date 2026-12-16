@@ -1,6 +1,7 @@
 import { SPLIT_RULE_SNAPSHOT, SPLIT_RULE_STORY } from "../src/lib/splitRuleStory";
 import { HULL_SPURS_SNAPSHOT, HULL_SPURS_STORY } from "../src/lib/hullSpursStory";
 import { LEE_KANG_IN_VALENCIA_SNAPSHOT, LEE_KANG_IN_VALENCIA_STORY } from "../src/lib/leeKangInValenciaStory";
+import { HOME_AWAY_PAIRS_SNAPSHOT, HOME_AWAY_PAIRS_STORY } from "../src/lib/homeAwayPairsStory";
 import { EPL_TIE_ORDER_SNAPSHOT, EPL_TIE_ORDER_STORY } from "../src/lib/eplTieOrderStory";
 import { DRAW_RANK_SNAPSHOT, DRAW_RANK_STORY, summarizeDrawAudit } from "../src/lib/drawRankStory";
 import { describe, expect, beforeEach, afterEach, vi, it } from "vitest";
@@ -226,4 +227,114 @@ it("이강인 발렌시아전 글은 예약 시각 이전에는 기사·스냅�
   expect(html).toContain("6.64");
   expect(html).toContain("/stories/" + slug + "/snapshot.json");
   expect(LEE_KANG_IN_VALENCIA_STORY.body).not.toMatch(/배당|베팅|배팅|추천/);
+});
+
+
+it("홈·원정 승점 글은 예약 시각 이전에는 기사·스냅샷·사이트맵에 노출되지 않고 이후 380경기 계산을 재현한다", () => {
+  const slug = HOME_AWAY_PAIRS_STORY.slug, at = Date.parse("2026-12-23T07:30:00+09:00");
+  expect(slug).toBe("home-away-points-gap");
+  expect(renderStory(slug, at-1)).toBeNull();
+  expect(publishedStoryPaths(at-1)).not.toContain("/stories/"+slug);
+  expect(publishedStoryPaths(at)).toContain("/stories/"+slug);
+  expect(readingStories(at)[0].slug).toBe(slug);
+  const s = HOME_AWAY_PAIRS_SNAPSHOT;
+  const ms = s.matches as readonly (readonly [string, string, number, number])[];
+  expect(ms).toHaveLength(380);
+  const codes = s.teams.map(t => t.code as string);
+  expect(new Set(codes).size).toBe(20);
+  expect(new Set(ms.map(m => m[0] + "|" + m[1])).size).toBe(380);
+  const pts = (a: number, b: number) => a > b ? 3 : a === b ? 1 : 0;
+  const home: Record<string, number> = {}, away: Record<string, number> = {}, own: Record<string, number[]> = {};
+  for (const c of codes) { home[c] = 0; away[c] = 0; own[c] = []; }
+  let hw = 0, dr = 0, aw = 0, hg = 0, ag = 0;
+  for (const [h, a, x, y] of ms) {
+    home[h] += pts(x, y); away[a] += pts(y, x); own[h].push(pts(x, y)); own[a].push(pts(y, x));
+    hg += x; ag += y;
+    if (x > y) hw++; else if (x === y) dr++; else aw++;
+  }
+  expect([hw, dr, aw, hg, ag]).toEqual([s.league.homeWins, s.league.draws, s.league.awayWins, s.league.homeGoals, s.league.awayGoals]);
+  expect([hw, dr, aw]).toEqual([162, 104, 114]);
+  const rows = s.table as readonly (readonly [string, number, number, number, number, number, number, number, number, number, number, number, number])[];
+  expect(rows).toHaveLength(20);
+  expect(rows.map(r => r[0])).toEqual(codes);
+  for (const r of rows) {
+    expect(r[1] * 3 + r[2]).toBe(r[6]);
+    expect(r[7] * 3 + r[8]).toBe(r[12]);
+    expect(r[1] + r[2] + r[3]).toBe(19);
+    expect(r[7] + r[8] + r[9]).toBe(19);
+    expect(home[r[0]]).toBe(r[6]);
+    expect(away[r[0]]).toBe(r[12]);
+  }
+  const sumH = rows.reduce((t, r) => t + r[6], 0), sumA = rows.reduce((t, r) => t + r[12], 0);
+  expect([sumH, sumA]).toEqual([s.league.homePoints, s.league.awayPoints]);
+  expect(sumH).toBe(hw * 3 + dr);
+  expect(sumA).toBe(aw * 3 + dr);
+  expect((sumH - sumA) / 20).toBeCloseTo(s.league.avgGapPerTeam, 6);
+  const finalPts = s.teams.map(t => t.finalRank);
+  expect(finalPts).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+  const comp = (v: number[]) => v.map(x => 1 + v.filter(y => y > x).length);
+  const hv = rows.map(r => r[6]), av = rows.map(r => r[12]), hr = comp(hv), ar = comp(av);
+  expect(["ARS", "MCI", "MUN", "AVL"].every(c => { const i = codes.indexOf(c); return hr[i] === i + 1 && ar[i] === i + 1; })).toBe(true);
+  expect(hr.filter((x, i) => Math.abs(x - ar[i]) <= 3)).toHaveLength(s.rankGaps.within3Places);
+  expect(hr.filter((x, i) => Math.abs(x - ar[i]) >= 6)).toHaveLength(s.rankGaps.atLeast6Places);
+  const pearson = (x: number[], y: number[]) => { const n = x.length, mx = x.reduce((a, b) => a + b) / n, my = y.reduce((a, b) => a + b) / n; let sxy = 0, sxx = 0, syy = 0; for (let i = 0; i < n; i++) { sxy += (x[i]-mx)*(y[i]-my); sxx += (x[i]-mx)**2; syy += (y[i]-my)**2; } return sxy / Math.sqrt(sxx * syy); };
+  const avgRank = (v: number[]) => v.map(x => { const above = v.filter(y => y > x).length, same = v.filter(y => y === x).length; return above + (same + 1) / 2; });
+  expect(pearson(hv, av)).toBeCloseTo(s.correlation.pearsonHomeAwayPoints, 3);
+  expect(pearson(avgRank(hv), avgRank(av))).toBeCloseTo(s.correlation.spearmanAverageRanks, 3);
+  let more = 0, eq = 0, less = 0, bothSame = 0, eachHome = 0, eachAway = 0, oneDraw = 0, twoDraw = 0;
+  const res = new Map(ms.map(m => [m[0] + "|" + m[1], [m[2], m[3]] as [number, number]]));
+  for (const a of codes) for (const b of codes) {
+    if (a === b) continue;
+    const [x1, y1] = res.get(a + "|" + b)!, [x2, y2] = res.get(b + "|" + a)!;
+    const d = pts(x1, y1) - pts(y2, x2);
+    if (d > 0) more++; else if (d === 0) eq++; else less++;
+    if (a < b) {
+      const o1 = x1 > y1 ? "H" : x1 === y1 ? "D" : "A", o2 = x2 > y2 ? "H" : x2 === y2 ? "D" : "A";
+      if (o1 === "D" && o2 === "D") twoDraw++;
+      else if (o1 === "D" || o2 === "D") oneDraw++;
+      else if (o1 === "H" && o2 === "H") eachHome++;
+      else if (o1 === "A" && o2 === "A") eachAway++;
+      else bothSame++;
+    }
+  }
+  expect([more, eq, less]).toEqual([s.opponentPairs.ordered.moreAtHome, s.opponentPairs.ordered.equal, s.opponentPairs.ordered.moreAway]);
+  expect([more, eq, less]).toEqual([160, 130, 90]);
+  expect([bothSame, eachHome, eachAway, oneDraw, twoDraw]).toEqual([54, 28, 15, 82, 11]);
+  expect(bothSame + eachHome + eachAway + oneDraw + twoDraw).toBe(190);
+  const sd = (v: number[]) => { const m = v.reduce((a, b) => a + b) / v.length; return Math.sqrt(v.reduce((t, x) => t + (x-m)**2, 0) / (v.length - 1)); };
+  const gaps = rows.map(r => r[6] - r[12]);
+  const avgGap = (sumH - sumA) / 20;
+  const obsSd = sd(gaps);
+  let seed = s.shuffle.seed;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const n = s.shuffle.repeats, sds: number[] = [], nullGaps: number[][] = codes.map(() => []);
+  for (let k = 0; k < n; k++) {
+    const g = codes.map((c, i) => {
+      const a = own[c].slice();
+      for (let j = a.length - 1; j > 0; j--) { const q = Math.floor(rnd() * (j + 1)); [a[j], a[q]] = [a[q], a[j]]; }
+      const v = a.slice(0, 19).reduce((t, x) => t + x, 0) - a.slice(19).reduce((t, x) => t + x, 0);
+      nullGaps[i].push(v);
+      return v;
+    });
+    sds.push(sd(g));
+  }
+  const sorted = [...sds].sort((a, b) => a - b);
+  expect(obsSd).toBeCloseTo(s.shuffle.observedSD, 2);
+  expect(sorted[n / 2]).toBeCloseTo(s.shuffle.medianSD, 2);
+  expect(sorted[Math.floor(n * 0.95)]).toBeCloseTo(s.shuffle.p95SD, 2);
+  expect(sds.filter(x => x >= obsSd).length / n).toBeCloseTo(s.shuffle.shareAtLeastObserved, 4);
+  const nsd = nullGaps.map(g => sd(g));
+  const z = gaps.map((g, i) => Math.abs((g - avgGap) / nsd[i]));
+  const zMax = Math.max(...z);
+  expect(codes[z.indexOf(zMax)]).toBe("TOT");
+  expect(zMax).toBeCloseTo(s.shuffle.maxStandardizedGap, 2);
+  let hit = 0;
+  for (let k = 0; k < n; k++) { let m = 0; for (let i = 0; i < 20; i++) m = Math.max(m, Math.abs(nullGaps[i][k] / nsd[i])); if (m >= zMax) hit++; }
+  expect(hit / n).toBeCloseTo(s.shuffle.shareAnyTeamAtLeastMax, 4);
+  const tot = rows[codes.indexOf("TOT")];
+  expect([tot[6], tot[12]]).toEqual([15, 26]);
+  const html = renderStory(slug, at)!;
+  expect(html).toContain("공동 5위");
+  expect(html).toContain("/stories/" + slug + "/snapshot.json");
+  expect(HOME_AWAY_PAIRS_STORY.body).not.toMatch(/배당|베팅|배팅|추천/);
 });
