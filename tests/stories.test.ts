@@ -2,6 +2,7 @@ import { SPLIT_RULE_SNAPSHOT, SPLIT_RULE_STORY } from "../src/lib/splitRuleStory
 import { HULL_SPURS_SNAPSHOT, HULL_SPURS_STORY } from "../src/lib/hullSpursStory";
 import { LEE_KANG_IN_VALENCIA_SNAPSHOT, LEE_KANG_IN_VALENCIA_STORY } from "../src/lib/leeKangInValenciaStory";
 import { HOME_AWAY_PAIRS_SNAPSHOT, HOME_AWAY_PAIRS_STORY } from "../src/lib/homeAwayPairsStory";
+import { EQUAL_SHOTS_SNAPSHOT, EQUAL_SHOTS_STORY } from "../src/lib/equalShotsStory";
 import { EPL_TIE_ORDER_SNAPSHOT, EPL_TIE_ORDER_STORY } from "../src/lib/eplTieOrderStory";
 import { DRAW_RANK_SNAPSHOT, DRAW_RANK_STORY, summarizeDrawAudit } from "../src/lib/drawRankStory";
 import { describe, expect, beforeEach, afterEach, vi, it } from "vitest";
@@ -337,4 +338,73 @@ it("홈·원정 승점 글은 예약 시각 이전에는 기사·스냅샷·사�
   expect(html).toContain("공동 5위");
   expect(html).toContain("/stories/" + slug + "/snapshot.json");
   expect(HOME_AWAY_PAIRS_STORY.body).not.toMatch(/배당|베팅|배팅|추천/);
+});
+
+it("슈팅 수·xG 글은 예약 시각 이전에는 기사·스냅샷·사이트맵에 노출되지 않고 이후 103경기 계산을 재현한다", () => {
+  const slug = EQUAL_SHOTS_STORY.slug, at = Date.parse("2026-12-26T07:30:00+09:00");
+  expect(slug).toBe("equal-shots-different-chances");
+  expect(renderStory(slug, at - 1)).toBeNull();
+  expect(publishedStoryPaths(at - 1)).not.toContain("/stories/" + slug);
+  expect(publishedStoryPaths(at)).toContain("/stories/" + slug);
+  expect(readingStories(at)[0].slug).toBe(slug);
+  const s = EQUAL_SHOTS_SNAPSHOT;
+  const ms = s.matches as readonly (readonly [number, number, string, string, string, number, number, number, number, number, number])[];
+  expect(ms).toHaveLength(103);
+  expect(new Set(ms.map(m => m[0])).size).toBe(103);
+  expect(s.coverage.withShotData + s.coverage.withoutShotData).toBe(s.coverage.finishedMatches);
+  expect(s.coverage.missingFotmobIds).toHaveLength(47);
+  const mean = (a: number[]) => a.reduce((t, x) => t + x, 0) / a.length;
+  const corr = (x: number[], y: number[]) => {
+    const mx = mean(x), my = mean(y);
+    let a = 0, b = 0, c = 0;
+    for (let i = 0; i < x.length; i++) { a += (x[i] - mx) * (y[i] - my); b += (x[i] - mx) ** 2; c += (y[i] - my) ** 2; }
+    return a / Math.sqrt(b * c);
+  };
+  const tx: number[] = [], ty: number[] = [];
+  for (const m of ms) { tx.push(m[7], m[8]); ty.push(m[9], m[10]); }
+  expect(tx).toHaveLength(206);
+  expect(corr(tx, ty)).toBeCloseTo(0.649029, 3);
+  expect(corr(ms.map(m => m[7] - m[8]), ms.map(m => m[9] - m[10]))).toBeCloseTo(0.705571, 3);
+  expect(mean(tx)).toBeCloseTo(13.985437, 3);
+  expect(ty.reduce((t, x) => t + x, 0) / tx.reduce((t, x) => t + x, 0)).toBeCloseTo(0.109781, 3);
+  expect(ms.filter(m => m[7] === m[8])).toHaveLength(4);
+  const uneq = ms.filter(m => m[7] !== m[8]);
+  const flip = (m: readonly number[] | readonly (string | number)[]) => ((m[7] as number) - (m[8] as number)) * ((m[9] as number) - (m[10] as number)) < 0;
+  expect(uneq).toHaveLength(99);
+  expect(uneq.filter(flip)).toHaveLength(19);
+  const bucket = (lo: number, hi: number) => { const g = uneq.filter(m => { const d = Math.abs(m[7] - m[8]); return d >= lo && d <= hi; }); return [g.length, g.filter(flip).length]; };
+  expect(bucket(1, 2)).toEqual([24, 11]);
+  expect(bucket(3, 4)).toEqual([14, 2]);
+  expect(bucket(5, 99)).toEqual([61, 6]);
+  const near = ms.filter(m => Math.abs(m[7] - m[8]) <= 1);
+  const gaps = near.map(m => Math.abs(m[9] - m[10])).sort((a, b) => a - b);
+  expect(near).toHaveLength(19);
+  expect(gaps[(gaps.length - 1) / 2]).toBeCloseTo(0.58, 2);
+  expect(gaps.filter(g => g >= 0.5)).toHaveLength(11);
+  for (const c of s.cases) {
+    const shots = c.shots as readonly (readonly [number, number, string, number, string, string, string, number, number, number, string])[];
+    (["H", "A"] as const).forEach((sd, i) => {
+      const sh = shots.filter(x => x[2] === sd);
+      expect(sh).toHaveLength(c.stats.shots[i]);
+      expect(sh.filter(x => x[4] === "goal" || x[4] === "saved")).toHaveLength(c.stats.shotsOnTarget[i]);
+      expect(sh.filter(x => x[4] === "blocked")).toHaveLength(c.stats.blocked[i]);
+      expect(Math.abs(sh.reduce((t, x) => t + x[3], 0) - c.stats.xg[i])).toBeLessThan(0.05);
+      expect(sh.filter(x => x[4] === "goal")).toHaveLength(c.score[i]);
+    });
+  }
+  const man = s.cases[0].shots as readonly (readonly [number, number, string, number, string, string, string, number, number, number, string])[];
+  const tot = man.filter(x => x[2] === "A");
+  expect(tot.filter(x => x[3] >= 0.2)).toHaveLength(4);
+  expect(man.filter(x => x[2] === "H" && x[3] >= 0.2)).toHaveLength(0);
+  const dist = (x: readonly (string | number)[]) => Math.hypot(105 - (x[8] as number), 34 - (x[9] as number));
+  expect(tot.filter(x => dist(x) <= 12)).toHaveLength(4);
+  expect(man.filter(x => x[2] === "H" && dist(x) <= 12)).toHaveLength(2);
+  expect(man.filter(x => x[2] === "H" && x[0] < 78)).toHaveLength(7);
+  expect(tot.filter(x => x[0] < 78)).toHaveLength(11);
+  const sun = s.cases[1].shots as readonly (readonly [number, number, string, number, string, string, string, number, number, number, string])[];
+  for (const sd of ["H", "A"]) {
+    const xs = sun.filter(x => x[2] === sd).map(x => x[3]).sort((a, b) => b - a);
+    expect(xs.filter(x => x >= 0.5)).toHaveLength(2);
+    expect(xs[0] + xs[1]).toBeCloseTo(sd === "H" ? 1.420 : 1.513, 2);
+  }
 });
