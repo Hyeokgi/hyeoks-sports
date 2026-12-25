@@ -3,6 +3,7 @@ import { HULL_SPURS_SNAPSHOT, HULL_SPURS_STORY } from "../src/lib/hullSpursStory
 import { LEE_KANG_IN_VALENCIA_SNAPSHOT, LEE_KANG_IN_VALENCIA_STORY } from "../src/lib/leeKangInValenciaStory";
 import { HOME_AWAY_PAIRS_SNAPSHOT, HOME_AWAY_PAIRS_STORY } from "../src/lib/homeAwayPairsStory";
 import { EQUAL_SHOTS_SNAPSHOT, EQUAL_SHOTS_STORY } from "../src/lib/equalShotsStory";
+import { CROWD_SPLIT_SNAPSHOT, CROWD_SPLIT_STORY } from "../src/lib/crowdSplitStory";
 import { EPL_TIE_ORDER_SNAPSHOT, EPL_TIE_ORDER_STORY } from "../src/lib/eplTieOrderStory";
 import { DRAW_RANK_SNAPSHOT, DRAW_RANK_STORY, summarizeDrawAudit } from "../src/lib/drawRankStory";
 import { describe, expect, beforeEach, afterEach, vi, it } from "vitest";
@@ -407,4 +408,81 @@ it("슈팅 수·xG 글은 예약 시각 이전에는 기사·스냅샷·사이�
     expect(xs.filter(x => x >= 0.5)).toHaveLength(2);
     expect(xs[0] + xs[1]).toBeCloseTo(sd === "H" ? 1.420 : 1.513, 2);
   }
+});
+
+it("투표율·확률 갈림 글은 예약 시각 이전에는 기사·스냅샷·사이트맵에 노출되지 않고 이후 266경기 계산을 재현한다", () => {
+  const slug = CROWD_SPLIT_STORY.slug, at = Date.parse("2026-12-29T07:30:00+09:00");
+  expect(slug).toBe("crowd-vs-hyeoks-split");
+  expect(renderStory(slug, at-1)).toBeNull();
+  expect(publishedStoryPaths(at-1)).not.toContain("/stories/"+slug);
+  expect(publishedStoryPaths(at)).toContain("/stories/"+slug);
+  expect(readingStories(at)[0].slug).toBe(slug);
+  const s = CROWD_SPLIT_SNAPSHOT;
+  const rows = s.rows as readonly (readonly [number, number, string, string, string, string, string, number, number, number, number, number, number, string, number, number])[];
+  expect(rows).toHaveLength(266);
+  expect(new Set(rows.map(r => r[0] + "-" + r[1])).size).toBe(266);
+  const sale = s.saleEndAt as Record<string, string>;
+  expect(Object.keys(sale)).toHaveLength(19);
+  let agree = 0, hy = 0, cr = 0, agHit = 0, sp = 0, spHy = 0, spCr = 0, spNone = 0, draws = 0, d25 = 0, d25Draws = 0, sumP = 0, varP = 0, agSum = 0, agVar = 0, d25P = 0, d25V = 0, sumDrawP = 0, sumDrawV = 0, agTop = 0, spTop = 0, spCrTop = 0, agCrTop = 0, spBig = 0;
+  const hyPick = { H: 0, D: 0, A: 0 }, crPick = { H: 0, D: 0, A: 0 }, act = { H: 0, D: 0, A: 0 };
+  const kinds: Record<string, number[]> = {};
+  for (const r of rows) {
+    const p = [r[7], r[8], r[9]], v = [r[10], r[11], r[12]];
+    expect(Math.abs(p[0] + p[1] + p[2] - 1)).toBeLessThan(0.00002);
+    expect(Math.abs(v[0] + v[1] + v[2] - 100)).toBeLessThan(0.01);
+    expect(Date.parse(r[6])).toBeLessThan(Date.parse(r[5]));
+    expect(Date.parse(sale[String(r[0])])).toBeLessThanOrEqual(Date.parse(r[5]));
+    const hi = p.indexOf(Math.max(...p)), ci = v.indexOf(Math.max(...v)), ai = "HDA".indexOf(r[13]);
+    expect(ai).toBeGreaterThanOrEqual(0);
+    expect(r[13]).toBe(r[14] > r[15] ? "H" : r[14] === r[15] ? "D" : "A");
+    hyPick["HDA"[hi] as "H" | "D" | "A"]++; crPick["HDA"[ci] as "H" | "D" | "A"]++; act[r[13] as "H" | "D" | "A"]++;
+    sumDrawP += p[1]; sumDrawV += v[1];
+    if (ai === 1) draws++;
+    if (hi === ai) hy++;
+    if (ci === ai) cr++;
+    if (hi === ci) { agree++; if (hi === ai) agHit++; agSum += p[hi]; agVar += p[hi] * (1 - p[hi]); agTop += p[hi]; agCrTop += v[ci]; }
+    else {
+      sp++; sumP += p[hi]; varP += p[hi] * (1 - p[hi]); spTop += p[hi]; spCrTop += v[ci];
+      if (v[ci] >= 50) spBig++;
+      if (hi === ai) spHy++; else if (ci === ai) spCr++; else spNone++;
+      const k = "HDA"[hi] + "/" + "HDA"[ci];
+      (kinds[k] ??= [0, 0, 0, 0])[ai]++; kinds[k][3]++;
+      if (ci === 1) { d25++; d25P += p[1]; d25V += v[1]; if (ai === 1) d25Draws++; }
+    }
+  }
+  expect([agree, sp, hy, cr, agHit, spHy, spCr, spNone]).toEqual([229, 37, 140, 139, 128, 12, 11, 14]);
+  expect([agree, sp, hy, cr, agHit, spHy, spCr]).toEqual([s.summary.agree, s.summary.split, s.summary.hyeoksHits, s.summary.crowdHits, s.summary.agreeHits, s.summary.splitHyeoksHits, s.summary.splitCrowdHits]);
+  expect(act).toEqual(s.summary.actual);
+  expect(hyPick).toEqual(s.summary.hyeoksPicks);
+  expect(crPick).toEqual(s.summary.crowdPicks);
+  expect(hyPick.D).toBe(0);
+  expect([draws, d25, d25Draws]).toEqual([67, 25, 7]);
+  expect(kinds["H/D"]).toEqual([6, 5, 7, 18]);
+  expect(kinds["A/D"]).toEqual([4, 2, 1, 7]);
+  expect(kinds["H/A"]).toEqual([2, 2, 4, 8]);
+  expect(kinds["A/H"]).toEqual([0, 1, 3, 4]);
+  expect(d25V / d25).toBeCloseTo(39.74, 1);
+  expect(d25P / d25).toBeCloseTo(0.2845, 3);
+  expect(sumDrawV / 266).toBeCloseTo(24.37, 1);
+  expect(sumDrawP / 266).toBeCloseTo(0.2448, 3);
+  expect(agTop / agree).toBeCloseTo(0.5336, 3);
+  expect(spTop / sp).toBeCloseTo(0.4027, 3);
+  expect(agCrTop / agree).toBeCloseTo(63.8, 1);
+  expect(spCrTop / sp).toBeCloseTo(40.6, 1);
+  expect(spBig).toBe(2);
+  expect(sumP).toBeCloseTo(14.9, 1);
+  expect(Math.sqrt(varP)).toBeCloseTo(2.97, 2);
+  expect(agSum).toBeCloseTo(122.2, 1);
+  expect(Math.sqrt(agVar)).toBeCloseTo(7.4, 1);
+  const aek = rows.find(r => r[0] === 74 && r[1] === 7)!;
+  expect([aek[3], aek[4], aek[13], aek[14], aek[15]]).toEqual(["AEK아테", "갈라타사", "D", 3, 3]);
+  expect(aek[7]).toBeCloseTo(0.3807, 3);
+  expect(aek[12]).toBeCloseTo(53.04, 2);
+  const nf = rows.find(r => r[0] === 76 && r[1] === 8)!;
+  expect([nf[14], nf[15], nf[13]]).toEqual([2, 1, "H"]);
+  const html = renderStory(slug, at)!;
+  expect(html).toContain("3:3");
+  expect(html).toContain("/stories/" + slug + "/snapshot.json");
+  expect(CROWD_SPLIT_STORY.body).not.toMatch(/배당|베팅|배팅|추천/);
+  expect(CROWD_SPLIT_STORY.sources.length).toBeGreaterThanOrEqual(2);
 });
