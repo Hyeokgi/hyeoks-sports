@@ -4,6 +4,7 @@ import { LEE_KANG_IN_VALENCIA_SNAPSHOT, LEE_KANG_IN_VALENCIA_STORY } from "../sr
 import { HOME_AWAY_PAIRS_SNAPSHOT, HOME_AWAY_PAIRS_STORY } from "../src/lib/homeAwayPairsStory";
 import { EQUAL_SHOTS_SNAPSHOT, EQUAL_SHOTS_STORY } from "../src/lib/equalShotsStory";
 import { CROWD_SPLIT_SNAPSHOT, CROWD_SPLIT_STORY } from "../src/lib/crowdSplitStory";
+import { PROBABILITY_BANDS_SNAPSHOT, PROBABILITY_BANDS_STORY } from "../src/lib/probabilityBandsStory";
 import { EPL_TIE_ORDER_SNAPSHOT, EPL_TIE_ORDER_STORY } from "../src/lib/eplTieOrderStory";
 import { DRAW_RANK_SNAPSHOT, DRAW_RANK_STORY, summarizeDrawAudit } from "../src/lib/drawRankStory";
 import { describe, expect, beforeEach, afterEach, vi, it } from "vitest";
@@ -485,4 +486,64 @@ it("투표율·확률 갈림 글은 예약 시각 이전에는 기사·스냅샷
   expect(html).toContain("/stories/" + slug + "/snapshot.json");
   expect(CROWD_SPLIT_STORY.body).not.toMatch(/배당|베팅|배팅|추천/);
   expect(CROWD_SPLIT_STORY.sources.length).toBeGreaterThanOrEqual(2);
+});
+
+it("확률 구간 글은 예약 시각 이전에는 기사·스냅샷·사이트맵에 노출되지 않고 이후 252경기 계산을 재현한다", () => {
+  const slug = PROBABILITY_BANDS_STORY.slug, at = Date.parse("2027-01-02T07:30:00+09:00");
+  expect(slug).toBe("probability-bands-hit-rate");
+  expect(renderStory(slug, at-1)).toBeNull();
+  expect(publishedStoryPaths(at-1)).not.toContain("/stories/"+slug);
+  expect(publishedStoryPaths(at)).toContain("/stories/"+slug);
+  expect(readingStories(at)[0].slug).toBe(slug);
+  const s = PROBABILITY_BANDS_SNAPSHOT;
+  const rows = s.rows as readonly (readonly [number, number, string, string, string, string, string, number, number, number, string, string, number, number])[];
+  expect(rows).toHaveLength(252);
+  expect(new Set(rows.map(r => r[0] + "-" + r[1])).size).toBe(252);
+  expect(new Set(rows.map(r => r[0])).size).toBe(18);
+  const bands: [number, number][] = [[0, 0.4], [0.4, 0.5], [0.5, 0.6], [0.6, 0.7], [0.7, 1.01]];
+  const n = [0, 0, 0, 0, 0], hit = [0, 0, 0, 0, 0], sumP = [0, 0, 0, 0, 0], varP = [0, 0, 0, 0, 0];
+  const all = [0, 0, 0, 0, 0, 0], allHit = [0, 0, 0, 0, 0, 0], allSum = [0, 0, 0, 0, 0, 0];
+  const aBands = [0.2, 0.3, 0.4, 0.5, 0.6];
+  const act = { H: 0, D: 0, A: 0 }, basis = { model: 0, market: 0 };
+  const miss: Record<string, number> = {};
+  let hits = 0, totalP = 0;
+  for (const r of rows) {
+    const p = [r[7], r[8], r[9]];
+    expect(Math.abs(p[0] + p[1] + p[2] - 1)).toBeLessThan(0.00002);
+    expect(Date.parse(r[6])).toBeLessThan(Date.parse(r[5]));
+    expect(r[11]).toBe(r[12] > r[13] ? "H" : r[12] === r[13] ? "D" : "A");
+    const top = Math.max(...p), hi = p.indexOf(top), ai = "HDA".indexOf(r[11]);
+    expect(p.filter(x => x === top)).toHaveLength(1);
+    act[r[11] as "H" | "D" | "A"]++; basis[r[10] as "model" | "market"]++;
+    const b = bands.findIndex(([lo, up]) => top >= lo && top < up);
+    n[b]++; sumP[b] += top; varP[b] += top * (1 - top);
+    if (hi === ai) { hit[b]++; hits++; } else if (b === 3) { const k = "HDA"[hi] + ">" + r[11]; miss[k] = (miss[k] ?? 0) + 1; }
+    totalP += top;
+    p.forEach((x, i) => { const k = aBands.filter(c => x >= c).length; all[k]++; allSum[k] += x; if (i === ai) allHit[k]++; });
+  }
+  expect(n).toEqual([31, 96, 68, 45, 12]);
+  expect(hit).toEqual([10, 47, 40, 28, 10]);
+  expect(n.map((m, i) => ({ m, h: hit[i] }))).toEqual(s.bands.map(b => ({ m: b.matches, h: b.hits })));
+  expect(hits).toBe(135);
+  expect(totalP).toBeCloseTo(129.82, 1);
+  expect(act).toEqual({ H: 110, D: 63, A: 79 });
+  expect(basis).toEqual({ model: 162, market: 90 });
+  expect(sumP[3] / n[3]).toBeCloseTo(0.6408, 3);
+  expect(sumP[3]).toBeCloseTo(28.83, 1);
+  expect(Math.sqrt(varP[3])).toBeCloseTo(3.21, 2);
+  expect(miss).toEqual({ "H>D": 8, "H>A": 4, "A>H": 2, "A>D": 3 });
+  expect(all).toEqual([103, 330, 102, 96, 68, 57]);
+  expect(allHit).toEqual([15, 82, 30, 47, 40, 38]);
+  expect(allSum[1] / all[1]).toBeCloseTo(0.251, 3);
+  expect(allSum[2] / all[2]).toBeCloseTo(0.3429, 3);
+  const vf = rows.find(r => r[0] === 61 && r[1] === 3)!;
+  expect([vf[3], vf[4], vf[11], vf[12], vf[13]]).toEqual(["비야레알", "엘체", "D", 0, 0]);
+  expect(vf[7]).toBeCloseTo(0.6424, 3);
+  const nf = rows.find(r => r[0] === 76 && r[1] === 8)!;
+  expect([nf[12], nf[13], nf[11]]).toEqual([2, 1, "H"]);
+  const html = renderStory(slug, at)!;
+  expect(html).toContain("0:0");
+  expect(html).toContain("/stories/" + slug + "/snapshot.json");
+  expect(PROBABILITY_BANDS_STORY.body).not.toMatch(/배당|베팅|배팅|추천/);
+  expect(PROBABILITY_BANDS_STORY.sources.length).toBeGreaterThanOrEqual(2);
 });
