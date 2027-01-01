@@ -79,7 +79,11 @@ describe("경기 재미를 먼저 읽는 매거진",()=>{
     expect(storyIsPublished(s,Date.parse('2026-11-30T15:00:00Z'))).toBe(true);
     const later=Date.parse('2026-12-01T12:00:00Z');
     expect(hasRecentFootballStories(later)).toBe(false);
-    expect(renderStoriesIndex(later)).toContain('경기 이야기 아카이브');
+    expect(renderStoriesIndex(later)).toContain('최신 이야기');
+    const order=Array.from(renderStoriesIndex(Date.parse('2027-01-02T07:30:00+09:00')).matchAll(/<h3><a href="\/stories\/([^"]+)"/g),m=>m[1]);
+    expect(order[0]).toBe('probability-bands-hit-rate');
+    expect(order[1]).toBe('crowd-vs-hyeoks-split');
+    expect(new Set(order).size).toBe(order.length);
     expect(renderStoriesIndex(later)).not.toContain('최근 경기에서 찾은 이야기');
   });
   it("날짜뿐인 경기일에 허구의 오전 9시를 붙이지 않는다",()=>{
